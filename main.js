@@ -19,7 +19,7 @@ class App {
             1000
         );
         this.camera.position.set(0, 50, 0);
-        this.camera.up.set(0, 0, -1); // Set Z as up direction on screen (North)
+        this.camera.up.set(-1, 0, 0); // Set X as up direction on screen (East) -> Rotated 90 deg
         this.camera.lookAt(0, 0, 0);
 
         // First Person Camera
