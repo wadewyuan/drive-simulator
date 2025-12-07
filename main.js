@@ -144,7 +144,7 @@ class App {
             }
         }
 
-        this.car.update(dt, forward, turn);
+        this.car.update(dt, forward, turn, this.world.obstacles);
 
         // Update FPP Camera Position
         // Position relative to car: slightly behind and above, looking forward
@@ -181,6 +181,12 @@ class App {
         // So camera.rotation.y = car.rotation.y - Math.PI/2.
 
         this.fpCamera.rotation.set(0, -this.car.heading - Math.PI / 2, 0);
+
+        // Update Top-Down Camera to follow car
+        // if (this.activeCamera === this.camera) {
+        //    this.camera.position.set(this.car.x, 50, this.car.y);
+        //    this.camera.lookAt(this.car.x, 0, this.car.y);
+        // }
 
         this.renderer.render(this.scene, this.activeCamera);
     }

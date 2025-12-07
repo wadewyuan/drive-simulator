@@ -65,15 +65,20 @@ export class Car {
     }
 
     reset() {
-        this.x = -5;
-        this.y = 5;
-        this.heading = 0;
+        this.x = 0;
+        this.y = 10; // Start at bottom (Positive Z)
+        this.heading = -Math.PI / 2; // Face North (-Z)
         this.speed = 0;
         this.steeringAngle = 0;
         this.updateMesh();
     }
 
-    update(dt, throttle, turnInput) {
+    update(dt, throttle, turnInput, obstacles) {
+        // Save previous state for collision resolution
+        const prevX = this.x;
+        const prevY = this.y;
+        const prevHeading = this.heading;
+
         // Steering
         if (turnInput !== 0) {
             this.steeringAngle += turnInput * this.steeringSpeed * dt;
@@ -120,7 +125,141 @@ export class Car {
         this.x += this.speed * Math.cos(this.heading) * dt;
         this.y += this.speed * Math.sin(this.heading) * dt;
 
+        // Collision Detection
+        if (obstacles && this.checkCollision(obstacles)) {
+            // Simple resolution: revert position and stop
+            this.x = prevX;
+            this.y = prevY;
+            this.heading = prevHeading;
+            this.speed = 0;
+        }
+
         this.updateMesh();
+    }
+
+    getCorners(x, y, width, length, rotation) {
+        // Returns 4 corners of the OBB
+        // Local corners relative to center
+        // Car: Length is along X (local), Width along Z (local)
+        // But wait, for the static cars (obstacles), I defined them as:
+        // Width along X (local), Length along Z (local).
+        // So I need to be careful.
+
+        // Let's standardize inputs to this function:
+        // width: dimension along local X
+        // length: dimension along local Z
+
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
+
+        const hw = width / 2;
+        const hl = length / 2;
+
+        // Corners in local space:
+        // TR: (hw, hl)
+        // TL: (-hw, hl)
+        // BL: (-hw, -hl)
+        // BR: (hw, -hl)
+
+        // Rotate and translate
+        const transform = (lx, lz) => {
+            return {
+                x: x + lx * cos - lz * sin, // Rotation formula: x' = x cos - y sin
+                y: y + lx * sin + lz * cos  // y' = x sin + y cos
+            };
+        };
+
+        return [
+            transform(hw, hl),
+            transform(-hw, hl),
+            transform(-hw, -hl),
+            transform(hw, -hl)
+        ];
+    }
+
+    checkCollision(obstacles) {
+        // My Car: Length is along X (local), Width along Z (local).
+        // So for getCorners: width = this.length, length = this.width.
+        // Rotation = -this.heading (Because heading 0 is +X, but in 2D math rotation 0 is +X. 
+        // Wait, in my updateMesh: mesh.rotation.y = -this.heading.
+        // My math coordinates: x, y. 
+        // x += speed * cos(heading).
+        // So heading is standard math angle.
+        // So rotation = heading.
+
+        const myCorners = this.getCorners(this.x, this.y, this.length, this.width, this.heading);
+
+        for (const obs of obstacles) {
+            // Obstacle: width (local X), length (local Z), rotation.
+            // Note: In World.js, I stored: width: carWidth (1.8), length: carLength (4.5).
+            // And rotation.
+            // But wait, in World.js: `carGeo = new BoxGeometry(carWidth, carHeight, carLength)`.
+            // So X=Width, Z=Length.
+            // So passing obs.width and obs.length to getCorners is correct.
+            // Rotation is obs.rotation.
+            // However, Three.js rotation Y is CCW. Math rotation is CCW.
+            // So rotation should be correct.
+            // But in World.js: `rotation.y = rotation`.
+            // And `rotation` was Math.PI/2 or -Math.PI/2.
+            // But wait, Three.js Z is "down" on screen usually?
+            // In my camera setup: `up.set(0, 0, -1)`.
+            // So +Z is UP on screen? No, -Z is UP.
+            // Let's stick to X, Z plane.
+            // My car x, y maps to scene x, z.
+            // So my "y" is scene "z".
+            // Math rotation on (x, y) corresponds to rotation around Y axis in (x, z).
+            // (x, z) -> (x, y) in math.
+            // Rotation +alpha around Y: x' = x cos a + z sin a.
+            // Standard 2D rotation: x' = x cos a - y sin a.
+            // There is a sign flip potentially.
+            // Let's assume standard math works if I am consistent.
+
+            const obsCorners = this.getCorners(obs.x, obs.y, obs.width, obs.length, -obs.rotation);
+            // Why negative rotation for obstacle?
+            // In World.js: `spotObj.rotation.y = rotation`.
+            // In Car.js: `mesh.rotation.y = -this.heading`.
+            // So if I use `heading` for car, I should use `-rotation` for obstacle to be in same space?
+            // Or `heading` should be `-heading`?
+            // Let's look at Car.js updateMesh: `rotation.y = -this.heading`.
+            // So `heading` = `-rotation.y`.
+            // So for obstacle, `heading` equivalent is `-obs.rotation`.
+
+            if (this.satTest(myCorners, obsCorners)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    satTest(poly1, poly2) {
+        const polygons = [poly1, poly2];
+        for (const polygon of polygons) {
+            for (let i = 0; i < polygon.length; i++) {
+                const p1 = polygon[i];
+                const p2 = polygon[(i + 1) % polygon.length];
+
+                const normal = { x: -(p2.y - p1.y), y: p2.x - p1.x };
+
+                let min1 = Infinity, max1 = -Infinity;
+                for (const p of poly1) {
+                    const proj = normal.x * p.x + normal.y * p.y;
+                    min1 = Math.min(min1, proj);
+                    max1 = Math.max(max1, proj);
+                }
+
+                let min2 = Infinity, max2 = -Infinity;
+                for (const p of poly2) {
+                    const proj = normal.x * p.x + normal.y * p.y;
+                    min2 = Math.min(min2, proj);
+                    max2 = Math.max(max2, proj);
+                }
+
+                if (max1 < min2 || max2 < min1) {
+                    return false; // Separated
+                }
+            }
+        }
+        return true;
     }
 
     updateMesh() {
